@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:webview_flutter/webview_flutter.dart';
@@ -13,13 +14,13 @@ class WebViewScreen extends StatefulWidget {
 }
 
 class _WebViewScreenState extends State<WebViewScreen>
-    with TickerProviderStateMixin {
+    with SingleTickerProviderStateMixin {
   late WebViewController _webController;
 
   bool _isLoading = true;
   bool _isFirstLoad = true;
   bool _hasError = false;
-  double _progress = 0;
+  final ValueNotifier<double> _progressNotifier = ValueNotifier<double>(0.0);
   String _currentUrl = _homeUrl;
   bool _isConnected = true;
   DateTime? _lastBackPress;
@@ -27,9 +28,7 @@ class _WebViewScreenState extends State<WebViewScreen>
 
   late StreamSubscription<List<ConnectivityResult>> _connectivitySub;
 
-  late AnimationController _pulseController;
   late AnimationController _errorIconController;
-  late Animation<double> _pulseAnimation;
   late Animation<double> _errorIconAnimation;
 
   static const Color _darkGreen = Color(0xFF074424);
@@ -49,22 +48,13 @@ class _WebViewScreenState extends State<WebViewScreen>
 
   @override
   void dispose() {
-    _pulseController.dispose();
+    _progressNotifier.dispose();
     _errorIconController.dispose();
     _connectivitySub.cancel();
     super.dispose();
   }
 
   void _setupAnimations() {
-    _pulseController = AnimationController(
-      vsync: this,
-      duration: const Duration(milliseconds: 1500),
-    )..repeat(reverse: true);
-
-    _pulseAnimation = Tween<double>(begin: 0.92, end: 1.08).animate(
-      CurvedAnimation(parent: _pulseController, curve: Curves.easeInOut),
-    );
-
     _errorIconController = AnimationController(
       vsync: this,
       duration: const Duration(milliseconds: 800),
@@ -112,24 +102,24 @@ class _WebViewScreenState extends State<WebViewScreen>
         NavigationDelegate(
           onPageStarted: (url) {
             if (mounted) {
+              _progressNotifier.value = 0.0;
               setState(() {
                 _isLoading = true;
                 _hasError = false;
                 _currentUrl = url;
-                _progress = 0;
               });
             }
           },
           onProgress: (progress) {
             if (mounted) {
-              setState(() => _progress = progress / 100.0);
+              _progressNotifier.value = progress / 100.0;
             }
           },
           onPageFinished: (url) async {
             if (!mounted) return;
+            _progressNotifier.value = 1.0;
             setState(() {
               _isLoading = false;
-              _progress = 1.0;
               _currentUrl = url;
               if (_isFirstLoad) {
                 _isFirstLoad = false;
@@ -198,10 +188,10 @@ class _WebViewScreenState extends State<WebViewScreen>
 
   Future<void> _refresh() async {
     HapticFeedback.mediumImpact();
+    _progressNotifier.value = 0.0;
     setState(() {
       _hasError = false;
       _isLoading = true;
-      _progress = 0;
     });
     await _webController.reload();
   }
@@ -296,44 +286,50 @@ class _WebViewScreenState extends State<WebViewScreen>
   }
 
   Widget _buildProgressBar() {
-    return AnimatedContainer(
-      duration: const Duration(milliseconds: 200),
-      height: (_isLoading && _progress < 1.0) ? 3 : 0,
-      child: _isLoading && _progress < 1.0
-          ? Stack(
-              children: [
-                Container(color: _lightGreen.withOpacity(0.3)),
-                FractionallySizedBox(
-                  widthFactor: _progress,
-                  child: Container(
-                    decoration: const BoxDecoration(
-                      gradient: LinearGradient(
-                        colors: [_primaryGreen, _accentGreen],
-                      ),
-                    ),
-                  ),
-                ),
-                FractionallySizedBox(
-                  widthFactor: _progress,
-                  child: Align(
-                    alignment: Alignment.centerRight,
-                    child: Container(
-                      width: 40,
-                      decoration: BoxDecoration(
-                        gradient: LinearGradient(
-                          colors: [
-                            Colors.transparent,
-                            Colors.white.withOpacity(0.4),
-                            Colors.transparent,
-                          ],
+    return ValueListenableBuilder<double>(
+      valueListenable: _progressNotifier,
+      builder: (context, progress, _) {
+        final bool showProgress = _isLoading && progress < 1.0;
+        return AnimatedContainer(
+          duration: const Duration(milliseconds: 200),
+          height: showProgress ? 3 : 0,
+          child: showProgress
+              ? Stack(
+                  children: [
+                    Container(color: _lightGreen.withOpacity(0.3)),
+                    FractionallySizedBox(
+                      widthFactor: progress,
+                      child: Container(
+                        decoration: const BoxDecoration(
+                          gradient: LinearGradient(
+                            colors: [_primaryGreen, _accentGreen],
+                          ),
                         ),
                       ),
                     ),
-                  ),
-                ),
-              ],
-            )
-          : const SizedBox.shrink(),
+                    FractionallySizedBox(
+                      widthFactor: progress,
+                      child: Align(
+                        alignment: Alignment.centerRight,
+                        child: Container(
+                          width: 40,
+                          decoration: BoxDecoration(
+                            gradient: LinearGradient(
+                              colors: [
+                                Colors.transparent,
+                                Colors.white.withOpacity(0.4),
+                                Colors.transparent,
+                              ],
+                            ),
+                          ),
+                        ),
+                      ),
+                    ),
+                  ],
+                )
+              : const SizedBox.shrink(),
+        );
+      },
     );
   }
 
@@ -341,123 +337,13 @@ class _WebViewScreenState extends State<WebViewScreen>
     return Stack(
       children: [
         WebViewWidget(controller: _webController),
-        if (_isLoading && _isFirstLoad) _buildLoadingOverlay(),
-      ],
-    );
-  }
-
-  Widget _buildLoadingOverlay() {
-    return AnimatedOpacity(
-      opacity: _isLoading ? 1.0 : 0.0,
-      duration: const Duration(milliseconds: 300),
-      child: Container(
-        color: Colors.white,
-        width: double.infinity,
-        height: double.infinity,
-        child: Center(
-          child: Column(
-            mainAxisSize: MainAxisSize.min,
-            children: [
-              ScaleTransition(
-                scale: _pulseAnimation,
-                child: Container(
-                  width: 100,
-                  height: 100,
-                  decoration: BoxDecoration(
-                    shape: BoxShape.circle,
-                    gradient: RadialGradient(
-                      colors: [
-                        _accentGreen.withOpacity(0.15),
-                        _lightGreen.withOpacity(0.05),
-                        Colors.transparent,
-                      ],
-                      stops: const [0.3, 0.7, 1.0],
-                    ),
-                  ),
-                  child: const Center(
-                    child: SpinKitPulse(
-                      color: _primaryGreen,
-                      size: 70,
-                    ),
-                  ),
-                ),
-              ),
-
-              const SizedBox(height: 32),
-
-              const Text(
-                'جاري التحميل...',
-                style: TextStyle(
-                  color: _primaryGreen,
-                  fontSize: 18,
-                  fontWeight: FontWeight.w600,
-                  letterSpacing: 0.3,
-                ),
-              ),
-
-              const SizedBox(height: 8),
-
-              Text(
-                _currentUrl
-                    .replaceAll('https://', '')
-                    .replaceAll('http://', ''),
-                style: TextStyle(
-                  color: Colors.grey[400],
-                  fontSize: 12,
-                ),
-                maxLines: 1,
-                overflow: TextOverflow.ellipsis,
-              ),
-
-              const SizedBox(height: 24),
-
-              Container(
-                width: 240,
-                height: 4,
-                decoration: BoxDecoration(
-                  borderRadius: BorderRadius.circular(2),
-                  color: _lightGreen,
-                ),
-                child: LayoutBuilder(
-                  builder: (context, constraints) {
-                    return Stack(
-                      children: [
-                        AnimatedContainer(
-                          duration: const Duration(milliseconds: 200),
-                          width: constraints.maxWidth * _progress,
-                          decoration: BoxDecoration(
-                            borderRadius: BorderRadius.circular(2),
-                            gradient: const LinearGradient(
-                              colors: [_primaryGreen, _accentGreen],
-                            ),
-                            boxShadow: [
-                              BoxShadow(
-                                color: _accentGreen.withOpacity(0.4),
-                                blurRadius: 4,
-                              ),
-                            ],
-                          ),
-                        ),
-                      ],
-                    );
-                  },
-                ),
-              ),
-
-              const SizedBox(height: 12),
-
-              Text(
-                '${(_progress * 100).toInt()}%',
-                style: TextStyle(
-                  color: _primaryGreen.withOpacity(0.6),
-                  fontSize: 13,
-                  fontWeight: FontWeight.w500,
-                ),
-              ),
-            ],
+        if (_isLoading && _isFirstLoad)
+          _FirstLoadOverlay(
+            isLoading: _isLoading,
+            currentUrl: _currentUrl,
+            progressListenable: _progressNotifier,
           ),
-        ),
-      ),
+      ],
     );
   }
 
@@ -596,6 +482,169 @@ class _WebViewScreenState extends State<WebViewScreen>
                         color: _primaryGreen.withOpacity(0.3), width: 1.5),
                   ),
                 ),
+              ),
+            ],
+          ),
+        ),
+      ),
+    );
+  }
+}
+
+class _FirstLoadOverlay extends StatefulWidget {
+  const _FirstLoadOverlay({
+    required this.isLoading,
+    required this.currentUrl,
+    required this.progressListenable,
+  });
+
+  final bool isLoading;
+  final String currentUrl;
+  final ValueListenable<double> progressListenable;
+
+  @override
+  State<_FirstLoadOverlay> createState() => _FirstLoadOverlayState();
+}
+
+class _FirstLoadOverlayState extends State<_FirstLoadOverlay>
+    with SingleTickerProviderStateMixin {
+  late final AnimationController _pulseController;
+  late final Animation<double> _pulseAnimation;
+
+  @override
+  void initState() {
+    super.initState();
+    _pulseController = AnimationController(
+      vsync: this,
+      duration: const Duration(milliseconds: 1500),
+    )..repeat(reverse: true);
+
+    _pulseAnimation = Tween<double>(begin: 0.92, end: 1.08).animate(
+      CurvedAnimation(parent: _pulseController, curve: Curves.easeInOut),
+    );
+  }
+
+  @override
+  void dispose() {
+    _pulseController.dispose();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return AnimatedOpacity(
+      opacity: widget.isLoading ? 1.0 : 0.0,
+      duration: const Duration(milliseconds: 300),
+      child: Container(
+        color: Colors.white,
+        width: double.infinity,
+        height: double.infinity,
+        child: Center(
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              ScaleTransition(
+                scale: _pulseAnimation,
+                child: Container(
+                  width: 100,
+                  height: 100,
+                  decoration: BoxDecoration(
+                    shape: BoxShape.circle,
+                    gradient: RadialGradient(
+                      colors: [
+                        _WebViewScreenState._accentGreen.withOpacity(0.15),
+                        _WebViewScreenState._lightGreen.withOpacity(0.05),
+                        Colors.transparent,
+                      ],
+                      stops: const [0.3, 0.7, 1.0],
+                    ),
+                  ),
+                  child: const Center(
+                    child: SpinKitPulse(
+                      color: _WebViewScreenState._primaryGreen,
+                      size: 70,
+                    ),
+                  ),
+                ),
+              ),
+              const SizedBox(height: 32),
+              const Text(
+                'جاري التحميل...',
+                style: TextStyle(
+                  color: _WebViewScreenState._primaryGreen,
+                  fontSize: 18,
+                  fontWeight: FontWeight.w600,
+                  letterSpacing: 0.3,
+                ),
+              ),
+              const SizedBox(height: 8),
+              Text(
+                widget.currentUrl
+                    .replaceAll('https://', '')
+                    .replaceAll('http://', ''),
+                style: TextStyle(
+                  color: Colors.grey[400],
+                  fontSize: 12,
+                ),
+                maxLines: 1,
+                overflow: TextOverflow.ellipsis,
+              ),
+              const SizedBox(height: 24),
+              ValueListenableBuilder<double>(
+                valueListenable: widget.progressListenable,
+                builder: (context, progress, _) {
+                  return Column(
+                    mainAxisSize: MainAxisSize.min,
+                    children: [
+                      Container(
+                        width: 240,
+                        height: 4,
+                        decoration: BoxDecoration(
+                          borderRadius: BorderRadius.circular(2),
+                          color: _WebViewScreenState._lightGreen,
+                        ),
+                        child: LayoutBuilder(
+                          builder: (context, constraints) {
+                            return Stack(
+                              children: [
+                                AnimatedContainer(
+                                  duration: const Duration(milliseconds: 200),
+                                  width: constraints.maxWidth * progress,
+                                  decoration: BoxDecoration(
+                                    borderRadius: BorderRadius.circular(2),
+                                    gradient: const LinearGradient(
+                                      colors: [
+                                        _WebViewScreenState._primaryGreen,
+                                        _WebViewScreenState._accentGreen,
+                                      ],
+                                    ),
+                                    boxShadow: [
+                                      BoxShadow(
+                                        color: _WebViewScreenState._accentGreen
+                                            .withOpacity(0.4),
+                                        blurRadius: 4,
+                                      ),
+                                    ],
+                                  ),
+                                ),
+                              ],
+                            );
+                          },
+                        ),
+                      ),
+                      const SizedBox(height: 12),
+                      Text(
+                        '${(progress * 100).toInt()}%',
+                        style: TextStyle(
+                          color:
+                              _WebViewScreenState._primaryGreen.withOpacity(0.6),
+                          fontSize: 13,
+                          fontWeight: FontWeight.w500,
+                        ),
+                      ),
+                    ],
+                  );
+                },
               ),
             ],
           ),
